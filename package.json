@@ -31,7 +31,7 @@
     "electron": "^41.2.1",
     "electron-builder": "^26.18.0",
     "eslint": "^9.39.4",
-    "eslint-plugin-react-hooks": "^7.0.1",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.2",
     "framer-motion": "^12.38.0",
     "function-plot": "^1.25.3",
