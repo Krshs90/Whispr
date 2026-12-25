@@ -24,6 +24,14 @@ process.on('unhandledRejection', (reason) => {
   console.error('[Whispr Fatal] Unhandled promise rejection:', reason);
 });
 
+// Whispr logs a lot. If the terminal that started it goes away, those writes must not break the app.
+process.stdout.on('error', () => {});
+process.stderr.on('error', () => {});
+
+// The installed app keeps its own data folder. This also gives it its own single-instance lock,
+// so a copy running from source can't stop it from opening.
+if (app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), 'Whispr'));
+
 let overlayWindow = null;
 let mainWindow = null;
 
@@ -45,6 +53,19 @@ function saveConfig(config) {
 const isDev = !app.isPackaged;
 // Set when Windows starts Whispr at sign-in: stay in the tray until the user asks for it
 const startHidden = process.argv.includes('--hidden');
+
+/** When running from source, quit once the dev server is gone instead of lingering in the background. */
+function quitWithDevServer() {
+  let misses = 0;
+  setInterval(async () => {
+    try {
+      await fetch('http://127.0.0.1:5173', { signal: AbortSignal.timeout(3000) });
+      misses = 0;
+    } catch {
+      if (++misses >= 3) app.quit();
+    }
+  }, 3000);
+}
 
 function openInBrowser(url) {
   if (/^https?:\/\//i.test(url)) shell.openExternal(url);
@@ -364,6 +385,7 @@ if (!gotTheLock) {
     createOverlayWindow();
     if (!startHidden) createMainWindow();
     createTray();
+    if (isDev) quitWithDevServer();
 
     // Start Background Diagnostics Engine
     startHealthMonitor(() => [mainWindow, overlayWindow]);
@@ -494,6 +516,10 @@ if (!gotTheLock) {
         }
       } catch (err) {
         console.error('[IPC Main] Chat stream failed', err);
+        if (currentRequestId === activeRequestId) {
+          broadcastToAll('chat-token', '\n\n*Something went wrong. Please try again.*');
+          broadcastToAll('chat-end', null);
+        }
       }
     });
 
