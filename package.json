@@ -33,7 +33,7 @@
     "eslint": "^9.39.4",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.5.2",
-    "framer-motion": "^12.38.0",
+    "framer-motion": "^15.0.3",
     "function-plot": "^1.25.3",
     "globals": "^17.4.0",
     "katex": "^0.16.45",
