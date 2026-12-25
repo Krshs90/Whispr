@@ -65,7 +65,8 @@ export async function runHealthCheck() {
   }
 }
 
-export function startHealthMonitor(mainWindow, overlayWindow) {
+/** `getWindows` is called every time, because the main window can be closed and reopened. */
+export function startHealthMonitor(getWindows) {
   const safelySend = (win, channel, data) => {
     try {
       if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed() && !win.webContents.isCrashed()) {
@@ -77,8 +78,7 @@ export function startHealthMonitor(mainWindow, overlayWindow) {
   };
 
   const broadcast = (status) => {
-    safelySend(mainWindow, 'system-health', status);
-    safelySend(overlayWindow, 'system-health', status);
+    for (const win of getWindows()) safelySend(win, 'system-health', status);
   };
 
   // Initial check

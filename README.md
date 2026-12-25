@@ -27,7 +27,7 @@ The AI runs on your own machine with [Ollama](https://ollama.com). No account, n
 
 ---
 
-> **Public beta (v0.1.0).** Whispr is under active development and currently runs from source. Please check the [open issues](https://github.com/Krshs90/Whispr/issues) before reporting a bug.
+> **Public beta (v0.2.0).** Whispr is under active development. Please check the [open issues](https://github.com/Krshs90/Whispr/issues) before reporting a bug.
 
 ## Why Whispr
 
@@ -38,26 +38,27 @@ The AI runs on your own machine with [Ollama](https://ollama.com). No account, n
 
 ## Quick start
 
-You need:
+1. Install **[Ollama](https://ollama.com)**, then download a model:
+   ```bash
+   ollama pull llama3.2
+   ```
+2. Download **Whispr-Setup** from the **[latest release](https://github.com/Krshs90/Whispr/releases/latest)** and run it.
+3. Press **`Ctrl+I`** from anywhere.
 
-- **Windows 10 or 11.** macOS and Linux are only partially supported.
-- **[Node.js](https://nodejs.org)** 20.19+ or 22.12+
-- **[Ollama](https://ollama.com)**
+Whispr needs Windows 10 or 11. The installer isn't code-signed yet, so Windows may show a "Windows protected your PC" message. If you downloaded it from the link above, choose **More info → Run anyway**.
+
+Whispr keeps running in the system tray after you close its window. Right-click the tray icon to quit.
+
+### Run from source
+
+You need [Node.js](https://nodejs.org) 20.19+ or 22.12+. macOS and Linux are only partially supported.
 
 ```bash
-# 1. Download a local model
-ollama pull llama3.2
-
-# 2. Get Whispr
 git clone https://github.com/Krshs90/Whispr.git
 cd Whispr
 npm install
-
-# 3. Run it
 npm run electron:dev
 ```
-
-Whispr tries to start Ollama for you if it isn't already running. Once the app is open, press **`Ctrl+I`** from anywhere.
 
 > [!NOTE]
 > `electron:dev` closes every running `electron.exe` process and anything using port 5173 before it starts.
@@ -180,7 +181,7 @@ Another app may be using the shortcut. Try `Alt+Space`, or choose a different on
 
 ## Roadmap
 
-- [ ] Windows installer (`.exe`)
+- [ ] Code-signed installer and automatic updates
 - [ ] Image upload and paste
 - [ ] More reliable Whispr Vision and Whispr Control
 - [ ] Better handling of long conversations

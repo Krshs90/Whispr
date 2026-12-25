@@ -1,3 +1,4 @@
+import { version } from '../../package.json';
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Cpu, HardDrive, Download, CheckCircle, AlertTriangle, ArrowRight, Eye, Keyboard } from 'lucide-react';
@@ -171,7 +172,7 @@ export function Onboarding({ onComplete }: OnboardingProps) {
               display: 'inline-block', fontSize: 13, 
               fontWeight: 600, letterSpacing: 1, marginBottom: 30
             }}>
-              BETA 0.0.1
+              BETA {version}
             </div>
             
             <h1 style={{ color: '#0D0D0D', fontSize: 56, fontWeight: 700, margin: 0, letterSpacing: '-0.03em' }}>

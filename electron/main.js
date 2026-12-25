@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, session, shell, desktopCapturer } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, session, shell, Tray, desktopCapturer } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import os from 'os';
@@ -43,6 +43,8 @@ function saveConfig(config) {
 }
 
 const isDev = !app.isPackaged;
+// Set when Windows starts Whispr at sign-in: stay in the tray until the user asks for it
+const startHidden = process.argv.includes('--hidden');
 
 function openInBrowser(url) {
   if (/^https?:\/\//i.test(url)) shell.openExternal(url);
@@ -149,6 +151,7 @@ function createOverlayWindow() {
   overlayWindow.webContents.once('did-finish-load', () => {
     console.log('[Whispr] Overlay window finished loading — summoning Dynamic Island...');
     // Automatically show the Dynamic Island on startup so the user immediately sees it
+    if (startHidden) return;
     setTimeout(() => {
       if (overlayWindow && !overlayWindow.isDestroyed() && !overlayWindow.isVisible()) {
         toggleOverlay();
@@ -224,7 +227,7 @@ function createMainWindow() {
 
   mainWindow.webContents.once('did-finish-load', () => {
     console.log('[Whispr] Main window finished loading.');
-    if (mainWindow && !mainWindow.isDestroyed() && !process.argv.includes('--hidden')) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.show();
       mainWindow.moveTop();
       mainWindow.focus();
@@ -321,6 +324,22 @@ function toggleOverlay() {
   }
 }
 
+let tray = null;
+
+/** Whispr keeps running after its window closes, so the tray is how people reopen or quit it. */
+function createTray() {
+  const icon = nativeImage.createFromPath(path.join(__dirname, isDev ? '../public/logo.png' : '../dist/logo.png'));
+  tray = new Tray(icon.resize({ width: 32, height: 32 }));
+  tray.setToolTip('Whispr');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open Whispr', click: createMainWindow },
+    { label: 'Show or hide the island', click: toggleOverlay },
+    { type: 'separator' },
+    { label: 'Quit Whispr', click: () => app.quit() }
+  ]));
+  tray.on('click', createMainWindow);
+}
+
 // Single instance lock
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
@@ -343,10 +362,11 @@ if (!gotTheLock) {
     await ensureOllamaRunning();
     
     createOverlayWindow();
-    createMainWindow();
-    
+    if (!startHidden) createMainWindow();
+    createTray();
+
     // Start Background Diagnostics Engine
-    startHealthMonitor(mainWindow, overlayWindow);
+    startHealthMonitor(() => [mainWindow, overlayWindow]);
 
     // Register Global Shortcut
     const config = getConfig();
@@ -508,6 +528,8 @@ if (!gotTheLock) {
     });
 
     ipcMain.on('set-auto-start', (event, autoStart) => {
+      // From source, this would register plain electron.exe instead of Whispr
+      if (isDev) return;
       app.setLoginItemSettings({
         openAtLogin: autoStart,
         path: app.getPath('exe'),
