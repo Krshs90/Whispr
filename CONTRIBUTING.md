@@ -40,7 +40,7 @@ Be kind, assume good intent, and focus on the code. Harassment, discrimination, 
 
 | Tool | Version | Install |
 |------|---------|---------|
-| Node.js | 18+ LTS | [nodejs.org](https://nodejs.org) |
+| Node.js | 20.19+ or 22.12+ | [nodejs.org](https://nodejs.org) |
 | npm | 9+ | Bundled with Node.js |
 | Ollama | Latest | [ollama.ai](https://ollama.ai) |
 | Git | Any | [git-scm.com](https://git-scm.com) |
@@ -50,7 +50,7 @@ Be kind, assume good intent, and focus on the code. Harassment, discrimination, 
 ```bash
 # 1. Fork on GitHub, then clone your fork
 git clone https://github.com/YOUR_USERNAME/Whispr.git
-cd Whispr/whisper-app
+cd Whispr
 
 # 2. Add upstream remote so you can pull future changes
 git remote add upstream https://github.com/Krshs90/Whispr.git
@@ -99,16 +99,19 @@ See [Project Architecture](#project-architecture) below to understand where thin
 
 ```bash
 # Type check
-npx tsc --noEmit
+npx tsc -b
 
 # Lint
 npm run lint
+
+# Tests
+npm test
 
 # Manual smoke test
 npm run electron:dev
 ```
 
-All three must pass cleanly. PRs that fail lint or type-check will be asked to fix before review.
+All of these must pass cleanly. PRs that fail lint or type-check will be asked to fix before review.
 
 ### 4. Commit your changes
 
@@ -118,7 +121,7 @@ Follow the [commit convention](#commit-convention).
 
 ```bash
 git fetch upstream
-git rebase upstream/main
+git rebase upstream/master
 ```
 
 ### 6. Push and open a PR
@@ -127,20 +130,21 @@ git rebase upstream/main
 git push origin feat/my-feature
 ```
 
-Then open a PR on GitHub against the `main` branch. Fill out the PR template completely.
+Then open a PR on GitHub against the `master` branch. Fill out the PR template completely.
 
 ---
 
 ## Project Architecture
 
 ```
-whisper-app/
+Whispr/
 ├── electron/                    ← Node.js main process
 │   ├── main.js                  ← Window creation, IPC handlers, global shortcuts
 │   ├── preload.cjs              ← Secure context bridge (only place with Node access in renderer)
 │   └── ai/
 │       ├── llm.js               ← Ollama streaming, intent router, tool calling loop
 │       ├── tools.js             ← Tool schema registry + execution handlers
+│       ├── controlGuard.js      ← Permission rules for Whispr Control
 │       ├── ollamaManager.js     ← Auto-start + model list
 │       ├── health.js            ← Background health monitor (broadcasts every 60s)
 │       ├── mediaDetector.js     ← Windows media / Spotify detection via PowerShell
@@ -296,10 +300,12 @@ const ALLOWED_TOOLS = [
 
 ### Step 5 — (Optional) Add intent keyword mapping
 
-Open `electron/ai/llm.js` and add to `DIRECT_WIDGET_MAP` if users should be able to trigger it by exact phrase:
+Open `electron/ai/llm.js` and add a pattern to `detectFastToolCall()` if users should be able to trigger it by exact phrase, without waiting for the model:
 
 ```js
-{ patterns: ['your widget', 'open your thing'], tool: 'get_your_data', args: {} },
+if (/^(?:open\s+)?your\s+widget$/i.test(lower)) {
+  return { tool: 'get_your_data', args: {} };
+}
 ```
 
 ### Step 6 — Test it
@@ -336,7 +342,7 @@ When opening a PR, please fill in:
 <!-- If it changes UI, attach a screenshot or screen recording -->
 
 ## Checklist
-- [ ] `npx tsc --noEmit` passes
+- [ ] `npx tsc -b` passes
 - [ ] `npm run lint` passes
 - [ ] `npm run electron:dev` starts without errors
 - [ ] New widget registered in pill registry (if applicable)

@@ -1,5 +1,6 @@
 import { OLLAMA_HOST, getAvailableModels } from './ollamaManager.js';
 import { availableTools, executeDynamicTool, sanitizeToolArgs } from './tools.js';
+import { reviewControlRequest } from './controlGuard.js';
 import { classifyWithML } from './classifier.js';
 
 /**
@@ -119,7 +120,7 @@ function detectSportsQuery(msg) {
  * Only triggers for explicit, unambiguous imperative commands (e.g. "set a timer for 5m", "mute volume").
  * All informational, educational, coding, conceptual, and conversational questions ALWAYS pass to the LLM.
  */
-function detectFastToolCall(userMsg, userData = {}) {
+export function detectFastToolCall(userMsg, userData = {}) {
   const msg = userMsg.trim();
   const lower = msg.toLowerCase();
 
@@ -212,7 +213,7 @@ function detectFastToolCall(userMsg, userData = {}) {
   // 5. Music / Now Playing / Play Song
   const preferredPlatform = userData?.musicPlatform || 'spotify';
   if (
-    /^(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:song|track|music)\s+(?:is\s+)?(?:playing|on)|what(?:'s|\s+is|\s+plays)\s+(?:playing\s+)?(?:on\s+(?:spotify|youtube|apple\s+music|my\s+pc)\s*)?|currently\s+playing|now\s+playing|what\s+song\s+is\s+this|music\s+widget|spotify\s+widget)/i.test(lower)
+    /^(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:song|track|music)\s+(?:is\s+)?(?:playing|on)|what(?:'s|\s+is)\s+(?:playing\b|on\s+(?:spotify|youtube|apple\s+music)\b)|currently\s+playing|now\s+playing|what\s+song\s+is\s+this|music\s+widget|spotify\s+widget)/i.test(lower)
     || /\b(?:what\s+song\s+is\s+playing|what\s+is\s+playing\s+right\s+now|what's\s+playing\s+right\s+now|song\s+playing\s+right\s+now)\b/i.test(lower)
   ) {
     return {
@@ -422,7 +423,7 @@ function buildFastToolResponse(toolName, args, resultObj) {
 
   switch (toolName) {
     case 'get_weather':
-      return `It's currently **${resultObj.temperature}** and **${resultObj.condition}** in **${resultObj.location}** (High: ${resultObj.high}, Low: ${resultObj.low}, Wind: ${resultObj.wind}).`;
+      return `It's currently **${resultObj.temperature}** and **${resultObj.condition}** in **${resultObj.location}** (High: ${resultObj.high}, Low: ${resultObj.low}, Wind: ${resultObj.wind_speed}).`;
 
     case 'get_stocks': {
       const stock = resultObj.stock || resultObj;
@@ -445,9 +446,20 @@ function buildFastToolResponse(toolName, args, resultObj) {
     }
 
     case 'get_news': {
-      const items = resultObj.items || [];
+      const items = resultObj.articles || [];
       if (items.length === 0) return `Here are the latest **${resultObj.topic || 'Top'}** headlines.`;
-      return `Here are today's top **${resultObj.topic || 'Technology'}** stories from Google News — leading with *"${items[0].title}"* (${items[0].publisher}).`;
+      return `Here are today's top **${resultObj.topic || 'Technology'}** stories from Google News — leading with *"${escapeMarkdown(items[0].title)}"* (${escapeMarkdown(items[0].source)}).`;
+    }
+
+    case 'search_web': {
+      const results = resultObj.results || [];
+      if (results.length === 0) return `I couldn't find any web results for that.`;
+      const list = results.map(r => {
+        const link = safeLink(r.link);
+        const title = escapeMarkdown(r.title);
+        return `- ${link ? `[${title}](${link})` : title}: ${escapeMarkdown(r.snippet)}`;
+      });
+      return `Here's what I found on the web (${resultObj.source}):\n\n${list.join('\n')}`;
     }
 
     case 'set_timer':
@@ -614,8 +626,64 @@ function classifyDifficultyInstant(userMessage) {
 }
 
 let activeAbortController = null;
+let activeConfirmation = null;
+
+/** Makes text from the web safe to place inside a Markdown reply. */
+function escapeMarkdown(text) {
+  return String(text || '').replace(/\s+/g, ' ').replace(/[\\`*_[\]()<>!|~$#]/g, '\\$&');
+}
+
+/** Returns a clean http(s) link for Markdown, or an empty string. */
+function safeLink(link) {
+  try {
+    const url = new URL(link);
+    return /^https?:$/.test(url.protocol) ? url.href.replace(/\(/g, '%28').replace(/\)/g, '%29') : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Every tool call goes through here. Whispr Control requests are checked against the
+ * user's settings first. The time limit only starts once the user has answered.
+ */
+async function runTool(toolName, args, apiKeys, { userData, userText, confirm, timeoutMs }) {
+  if (toolName === 'whispr_control') {
+    const review = reviewControlRequest(args, {
+      controlEnabled: userData.controlEnabled,
+      security: userData.security,
+      userText
+    });
+    if (review.error) return JSON.stringify({ error: review.error });
+    if (review.confirm) {
+      const pending = new AbortController();
+      activeConfirmation = pending;
+      const approved = confirm ? await confirm(review.confirm, pending.signal).catch(() => false) : false;
+      if (activeConfirmation === pending) activeConfirmation = null;
+      if (!approved || pending.signal.aborted) {
+        return JSON.stringify({ error: "Okay, I didn't do that." });
+      }
+    }
+  }
+
+  let timer;
+  try {
+    return await Promise.race([
+      executeDynamicTool(toolName, args, apiKeys),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Tool timed out after ${timeoutMs / 1000}s`)), timeoutMs);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function abortChatStream() {
+  if (activeConfirmation) {
+    activeConfirmation.abort();
+    activeConfirmation = null;
+  }
   if (activeAbortController) {
     console.log('[Whispr Orchestrator] Aborting active stream!');
     activeAbortController.abort();
@@ -623,7 +691,7 @@ export function abortChatStream() {
   }
 }
 
-export async function processChatStream(messages, defaultModel = 'llama3.2', onToken, onToolInvoked, onToolResult, apiKeys = {}, onSlowWarning = () => {}, userData = {}) {
+export async function processChatStream(messages, defaultModel = 'llama3.2', onToken, onToolInvoked, onToolResult, apiKeys = {}, onSlowWarning = () => {}, userData = {}, confirm = null) {
   console.log(`\n[Whispr Orchestrator] --- New Chat Stream Requested ---`);
   abortChatStream();
 
@@ -645,10 +713,9 @@ export async function processChatStream(messages, defaultModel = 'llama3.2', onT
     onToolInvoked(toolName, sanitizedArgs);
 
     try {
-      const toolResultStr = await Promise.race([
-        executeDynamicTool(toolName, sanitizedArgs, mergedApiKeys),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Tool timed out after 15s')), 15000))
-      ]);
+      const toolResultStr = await runTool(toolName, sanitizedArgs, mergedApiKeys, {
+        userData, userText: lastUserMsg, confirm, timeoutMs: 15000
+      });
       if (onToolResult) onToolResult(toolName, toolResultStr);
 
       let parsed = {};
@@ -719,6 +786,9 @@ export async function processChatStream(messages, defaultModel = 'llama3.2', onT
   let temperature = 0.6;
   let num_ctx = 4096;
   let attachTools = false;
+  const offeredTools = userData.controlEnabled === false
+    ? availableTools.filter(t => t.function.name !== 'whispr_control')
+    : availableTools;
   const difficulty = classifyDifficultyInstant(lastUserMsg);
 
   switch (intent) {
@@ -762,7 +832,7 @@ export async function processChatStream(messages, defaultModel = 'llama3.2', onT
         const { desktopCapturer } = await import('electron');
         const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1280, height: 720 } });
         
-        let allowedIds = [];
+        let allowedIds = null;
         try {
           if (userData.allowedMonitors) {
             allowedIds = typeof userData.allowedMonitors === 'string' 
@@ -773,7 +843,8 @@ export async function processChatStream(messages, defaultModel = 'llama3.2', onT
         
         const images = [];
         for (const source of sources) {
-          if (!Array.isArray(allowedIds) || allowedIds.length === 0 || allowedIds.includes(source.id)) {
+          // Not a list: never set up, so use every monitor. An empty list: all turned off.
+          if (!Array.isArray(allowedIds) || allowedIds.includes(source.id)) {
             const base64 = source.thumbnail.toDataURL().replace(/^data:image\/png;base64,/, '');
             images.push(base64);
           }
@@ -844,7 +915,7 @@ export async function processChatStream(messages, defaultModel = 'llama3.2', onT
       model: modelToUse,
       messages: formattedMessages,
       stream: true,
-      ...(attachTools ? { tools: availableTools } : {}),
+      ...(attachTools ? { tools: offeredTools } : {}),
       options: {
         temperature,
         num_ctx,
@@ -953,12 +1024,12 @@ export async function processChatStream(messages, defaultModel = 'llama3.2', onT
     let { assistantContentBuf, toolCallsBuf } = await runStreamWithModel(activeModel, false);
 
     // --- Hallucination Recovery ---
-    if (toolCallsBuf.length === 0 && assistantContentBuf.includes('{') && assistantContentBuf.includes('"name"')) {
+    if (attachTools && toolCallsBuf.length === 0 && assistantContentBuf.includes('{') && assistantContentBuf.includes('"name"')) {
       try {
         const fakeToolStr = assistantContentBuf.substring(assistantContentBuf.indexOf('{'), assistantContentBuf.lastIndexOf('}') + 1);
         const fakeTool = JSON.parse(fakeToolStr);
         const toolObj = fakeTool.function || fakeTool;
-        if (toolObj.name) {
+        if (offeredTools.some(t => t.function.name === toolObj.name)) {
           toolCallsBuf.push({
             function: {
               name: toolObj.name,
@@ -981,10 +1052,9 @@ export async function processChatStream(messages, defaultModel = 'llama3.2', onT
 
       let toolResultStr;
       try {
-        toolResultStr = await Promise.race([
-          executeDynamicTool(toolName, sanitizedArgs, mergedApiKeys),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('Tool execution timed out after 20 seconds')), 20000))
-        ]);
+        toolResultStr = await runTool(toolName, sanitizedArgs, mergedApiKeys, {
+          userData, userText: lastUserMsg, confirm, timeoutMs: 20000
+        });
       } catch (toolErr) {
         console.error(`[Whispr Orchestrator] Tool '${toolName}' crashed:`, toolErr.message);
         toolResultStr = JSON.stringify({ error: `Tool '${toolName}' failed: ${toolErr.message}` });

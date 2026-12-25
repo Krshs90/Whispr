@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, screen, shell, desktopCapturer } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, session, shell, desktopCapturer } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import os from 'os';
@@ -43,6 +43,58 @@ function saveConfig(config) {
 }
 
 const isDev = !app.isPackaged;
+
+function openInBrowser(url) {
+  if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+}
+
+/**
+ * Security: Whispr's windows expose `electronAPI`, so no other website may ever load in them.
+ * This has to be registered before any window is created. Links open in the user's browser.
+ */
+function lockDownWebContents() {
+  app.on('web-contents-created', (_event, contents) => {
+    const guard = (event, url) => {
+      // Reloading the current page is fine
+      if (url === contents.getURL()) return;
+      event.preventDefault();
+      openInBrowser(url);
+    };
+    contents.on('will-navigate', guard);
+    contents.on('will-redirect', (event, url, _isInPlace, isMainFrame) => {
+      if (isMainFrame) guard(event, url);
+    });
+    contents.on('will-attach-webview', event => event.preventDefault());
+    contents.setWindowOpenHandler(({ url }) => {
+      openInBrowser(url);
+      return { action: 'deny' };
+    });
+  });
+
+  // Electron allows camera, microphone, location and so on by default. Whispr only needs to copy text.
+  const allowed = permission => permission === 'clipboard-sanitized-write';
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => callback(allowed(permission)));
+  session.defaultSession.setPermissionCheckHandler((_contents, permission) => allowed(permission));
+}
+
+/** Native yes/no prompt, so nothing on a page can answer it. Cancel is the default. */
+async function confirmAction(parent, { message, detail }, signal) {
+  const options = {
+    type: 'question',
+    title: 'Whispr',
+    message,
+    detail,
+    buttons: ['Allow', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    signal
+  };
+  const { response } = parent && !parent.isDestroyed() && parent.isVisible()
+    ? await dialog.showMessageBox(parent, options)
+    : await dialog.showMessageBox(options);
+  return response === 0;
+}
 
 function createOverlayWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
@@ -210,19 +262,6 @@ function createMainWindow() {
       setTimeout(() => mainWindow?.loadURL('http://127.0.0.1:5173?mode=main'), 500);
     }
   });
-
-  // Security: Stop all native navigations and new windows
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (!isDev) {
-      event.preventDefault();
-      if (url.startsWith('http://') || url.startsWith('https://')) shell.openExternal(url);
-    }
-  });
-
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http://') || url.startsWith('https://')) shell.openExternal(url);
-    return { action: 'deny' };
-  });
 }
 
 let isOverlayOpen = false;
@@ -298,6 +337,8 @@ if (!gotTheLock) {
   });
 
   app.whenReady().then(async () => {
+    lockDownWebContents();
+
     // Ensures Ollama is running in background if possible
     await ensureOllamaRunning();
     
@@ -376,6 +417,12 @@ if (!gotTheLock) {
       if (!registered) {
         console.error(`Failed to register new shortcut: ${newShortcut}`);
       }
+      // unregisterAll() also removed the always-available secondary shortcut
+      if (formattedShortcut.toLowerCase() !== 'alt+space') {
+        globalShortcut.register('Alt+Space', () => {
+          toggleOverlay();
+        });
+      }
     });
 
     // IPC: Chat Execution logic
@@ -420,7 +467,8 @@ if (!gotTheLock) {
 
       try {
         const { processChatStream } = await import('./ai/llm.js');
-        await processChatStream(messages, defaultModel, onToken, onTool, onToolResult, apiKeys || {}, onSlowWarning, userData);
+        await processChatStream(messages, defaultModel, onToken, onTool, onToolResult, apiKeys || {}, onSlowWarning, userData || {},
+          (request, signal) => confirmAction(BrowserWindow.fromWebContents(event.sender), request, signal));
         if (currentRequestId === activeRequestId) {
           broadcastToAll('chat-end', null);
         }
@@ -553,24 +601,6 @@ if (!gotTheLock) {
       }
     });
 
-    // Global security handler for ALL created web contents
-    app.on('web-contents-created', (event, contents) => {
-      contents.on('will-navigate', (event, navigationUrl) => {
-        // Allow local dev reloads
-        if (isDev && navigationUrl.includes('localhost:5173')) return;
-        
-        event.preventDefault();
-        console.warn(`Blocked global navigation to: ${navigationUrl}`);
-      });
-
-      contents.setWindowOpenHandler(({ url }) => {
-        if (url.startsWith('http://') || url.startsWith('https://')) {
-          shell.openExternal(url);
-        }
-        return { action: 'deny' };
-      });
-    });
-
     if (!isDev) {
       app.on('browser-window-created', (event, window) => {
         window.webContents.on('before-input-event', (event, input) => {
@@ -619,7 +649,7 @@ if (!gotTheLock) {
             '-NoProfile',
             '-NonInteractive',
             '-c',
-            `(new-object -com wscript.shell).sendkeys('${keycode}')`
+            `(new-object -com wscript.shell).SendKeys(${keycode})`
           ]);
         }
         return true;
@@ -633,7 +663,8 @@ if (!gotTheLock) {
       'get_weather', 'search_web', 'play_music', 'get_sports', 'get_stocks',
       'get_news', 'check_system_health', 'get_system_stats', 'get_currency',
       'get_translation', 'open_calculator', 'get_calendar', 'get_flights',
-      'get_tasks', 'get_location', 'set_timer', 'whispr_control'
+      'get_tasks', 'get_location', 'set_timer'
+      // 'whispr_control' is left out on purpose: it must go through the checks in llm.js
     ];
 
     ipcMain.handle('execute-tool', async (event, name, args, apiKeys) => {

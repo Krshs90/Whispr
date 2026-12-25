@@ -4,6 +4,7 @@ import { Search, Maximize2, Minimize2, X, Check, Copy, AudioLines, Send, Square,
 import MarkdownRenderer from '../MarkdownRenderer';
 import { useIslandState } from '../../context/IslandContext';
 import { estimateContextMemory } from '../../lib/sessionStore';
+import { getSecurityPrefs } from '../../lib/securityPrefs';
 import type { ChatMessage } from '../../lib/types';
 
 export function ResponseView() {
@@ -48,6 +49,14 @@ export function ResponseView() {
     }
   }, [activeSession?.messages, setIsExpanded]);
 
+  // Keep the latest text in view while a response streams, unless the user has scrolled up
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [activeSession?.messages, isFollowUpLoading, isExpanded]);
+
   const handleNewSession = () => {
     setIsExpanded(false);
     window.electronAPI?.resizeOverlay(false);
@@ -63,6 +72,7 @@ export function ResponseView() {
     if (!query.trim()) return;
 
     const isFollowUp = activeChatId !== '';
+    stickToBottomRef.current = true;
     
     if (isFollowUp) {
       setPhase('response');
@@ -124,7 +134,8 @@ export function ResponseView() {
         musicPlatform: localStorage.getItem('whispr_music_platform') || 'spotify',
         visionEnabled: localStorage.getItem('whispr_vision_enabled') !== 'false',
         controlEnabled: localStorage.getItem('whispr_control_enabled') !== 'false',
-        allowedMonitors: localStorage.getItem('whispr_allowed_monitors') || '[]'
+        allowedMonitors: localStorage.getItem('whispr_allowed_monitors') || 'null',
+        security: getSecurityPrefs()
       }
     });
   };
@@ -167,7 +178,13 @@ export function ResponseView() {
         </div>
       </div>
 
-      <div style={{ flex: 1, padding: 20, paddingTop: 10, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div
+        ref={scrollRef}
+        onScroll={e => {
+          const el = e.currentTarget;
+          stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+        style={{ flex: 1, padding: 20, paddingTop: 10, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
         {activeSession?.messages.map(msg => {
           const isGraphMsg = msg.role === 'assistant' && Boolean(msg.content?.includes('```graph'));
           return (

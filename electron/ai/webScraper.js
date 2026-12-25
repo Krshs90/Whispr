@@ -4,10 +4,42 @@
  */
 
 /**
+ * Optional Google search through Serper.dev, used only when the user has saved a key.
+ * Returns null on any problem so the caller falls back to DuckDuckGo.
+ */
+async function searchSerper(query, apiKey) {
+  try {
+    const res = await fetch('https://google.serper.dev/search', {
+      method: 'POST',
+      headers: { 'X-API-KEY': apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ q: query, num: 5 }),
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!res.ok) throw new Error(`Serper returned ${res.status}`);
+    const data = await res.json();
+    const results = (data.organic || []).slice(0, 5).map(r => ({
+      title: r.title || '',
+      snippet: r.snippet || '',
+      link: r.link
+    }));
+    return results.length > 0 ? { results, source: 'Google (Serper)' } : null;
+  } catch (e) {
+    console.warn('[WebScraper] Serper unavailable, using DuckDuckGo:', e.message);
+    return null;
+  }
+}
+
+/**
  * Search the web using DuckDuckGo via a native HTTP fetch.
  * Has hard timeouts to prevent the backend from freezing.
  */
-export async function searchWeb(query) {
+export async function searchWeb(query, serperKey = '') {
+  const key = (serperKey || '').trim();
+  if (key) {
+    const serperResults = await searchSerper(query, key);
+    if (serperResults) return serperResults;
+  }
+
   console.log(`[WebScraper] Native Fetch Searching: "${query}"`);
   
   try {

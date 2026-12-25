@@ -6,8 +6,8 @@ Please check the table below to see which versions of Whispr are currently being
 
 | Version | Supported          |
 | ------- | ------------------ |
-| v1.0.x  | :white_check_mark: |
-| < 1.0   | :x:                |
+| Latest `master` (v0.1.x beta) | :white_check_mark: |
+| Older versions | :x: |
 
 ## Reporting a Vulnerability
 
@@ -24,4 +24,5 @@ If you discover a security vulnerability within Whispr, please **do not open a p
 
 * **Dependency Scanning:** We use GitHub Dependabot to automatically scan and update vulnerable dependencies.
 * **Secret Scanning:** Our CI pipeline automatically scans PRs and commits for accidental inclusion of hardcoded secrets, API keys, or private environment variables.
-* **No Telemetry:** Whispr is designed to run 100% locally. We do not track or store any user data off-device.
+* **Permission Prompts:** Whispr Control asks before it opens apps or websites or changes your system. These rules are covered by `npm test`.
+* **No Telemetry:** We do not track you, and AI chats stay on your device. Live features contact third-party services; see [Privacy](README.md#privacy).

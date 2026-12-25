@@ -123,7 +123,7 @@ function Settings({ onClose, isOpen: _isOpen = true, initialTab }: SettingsProps
       window.electronAPI.getMonitors().then((detected: Array<{ id: string; name: string }>) => {
         setMonitors(detected);
         const initialized = localStorage.getItem('whispr_monitors_initialized') === 'true';
-        if (detected.length > 0 && (!initialized || (visionEnabled && allowedMonitors.length === 0))) {
+        if (detected.length > 0 && !initialized) {
           const allIds = detected.map(m => m.id);
           setAllowedMonitors(allIds);
           localStorage.setItem('whispr_allowed_monitors', JSON.stringify(allIds));
@@ -344,17 +344,17 @@ function Settings({ onClose, isOpen: _isOpen = true, initialTab }: SettingsProps
           <div>
             <h3 style={s.sectionTitle}>Permissions & Safety</h3>
             <p style={s.sectionDesc}>Control what Whispr can access and automate on your Windows system.</p>
-            <Toggle label="Confirm before opening applications" value={confirmApps} onChange={v => { setConfirmApps(v); localStorage.setItem('whispr_sec_apps', String(v)); }} desc="Whispr will log and confirm before launching external apps." />
-            <Toggle label="Confirm before visiting sensitive sites" value={confirmSensitive} onChange={v => { setConfirmSensitive(v); localStorage.setItem('whispr_sec_sensitive', String(v)); }} desc="Blocks banking, password managers, and financial sites without approval." />
-            <Toggle label="Confirm before system actions" value={confirmSystem} onChange={v => { setConfirmSystem(v); localStorage.setItem('whispr_sec_system', String(v)); }} desc="System volume, window management, and lock commands." />
+            <Toggle label="Confirm before opening applications" value={confirmApps} onChange={v => { setConfirmApps(v); localStorage.setItem('whispr_sec_apps', String(v)); }} desc="Ask before launching an app. Apps outside the built-in list always ask. Playing music is not included." />
+            <Toggle label="Confirm before visiting sensitive sites" value={confirmSensitive} onChange={v => { setConfirmSensitive(v); localStorage.setItem('whispr_sec_sensitive', String(v)); }} desc="Ask before opening banking, payment and password sites. Addresses you did not type yourself always ask." />
+            <Toggle label="Confirm before system actions" value={confirmSystem} onChange={v => { setConfirmSystem(v); localStorage.setItem('whispr_sec_system', String(v)); }} desc="Ask before changing the volume, minimizing windows, locking the PC or replacing your clipboard." />
             
             <div style={{ marginTop: 16, background: '#1A1A1A', border: '1px solid #2A2A2A', borderRadius: 8, padding: 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
                 <Shield size={16} color="#4ADE80" />
-                <span style={{ fontSize: 13, fontWeight: 600, color: '#FFFFEB' }}>AI Safety Filter Active</span>
+                <span style={{ fontSize: 13, fontWeight: 600, color: '#FFFFEB' }}>AI Safety Instructions</span>
               </div>
               <p style={{ fontSize: 12, color: '#888', margin: 0, lineHeight: 1.4 }}>
-                Whispr runs a strict native safety filter to gracefully block requests involving profanity, hate speech, or inappropriate material.
+                The model is told to decline hateful or inappropriate requests. How well it does this depends on the model you use.
               </p>
             </div>
             <hr style={s.divider} />
@@ -362,7 +362,9 @@ function Settings({ onClose, isOpen: _isOpen = true, initialTab }: SettingsProps
             <div style={{ background: '#0D0D0D', border: '1px solid #2A2A2A', borderRadius: 12, padding: 16, marginBottom: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                 <div style={{ fontSize: 13, fontWeight: 600, color: '#FFFFEB' }}>Whispr Vision (Multi-Monitor Screen Reading)</div>
-                <div style={{ fontSize: 10, color: '#4ADE80', fontWeight: 600, background: '#4ADE8015', padding: '2px 8px', borderRadius: 4 }}>ACTIVE · LLAVA READY</div>
+                <div style={{ fontSize: 10, color: visionEnabled ? '#4ADE80' : '#888', fontWeight: 600, background: visionEnabled ? '#4ADE8015' : '#222', padding: '2px 8px', borderRadius: 4 }}>
+                  {visionEnabled ? 'ENABLED' : 'DISABLED'}
+                </div>
               </div>
               <Toggle 
                 label="Enable Whispr Vision" 
@@ -478,7 +480,7 @@ function Settings({ onClose, isOpen: _isOpen = true, initialTab }: SettingsProps
             </div>
             <hr style={s.divider} />
             <h3 style={s.sectionTitle}>Data Privacy</h3>
-            <p style={s.sectionDesc}>All data stays on your machine. Whispr never sends personal data to external servers unless you configure a cloud API.</p>
+            <p style={s.sectionDesc}>AI chats and history stay on your machine. Live features such as weather, stocks, translation and web search send that request to their provider.</p>
             <button 
               onClick={() => {
                 localStorage.removeItem('whispr_sessions');

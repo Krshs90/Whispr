@@ -20,6 +20,7 @@ import { TimerPill } from './components/pills/TimerPill';
 import { normalizeToolToPillKey } from './hooks/useElectronIPC';
 import Settings from './Settings';
 import { useSharedSessions, estimateContextMemory, loadSessions } from './lib/sessionStore';
+import { getSecurityPrefs } from './lib/securityPrefs';
 import type { ChatMessage, ChatSession } from './lib/types';
 import { Onboarding } from './components/Onboarding';
 
@@ -452,7 +453,8 @@ function MainApp() {
         musicPlatform: localStorage.getItem('whispr_music_platform') || 'spotify',
         visionEnabled: localStorage.getItem('whispr_vision_enabled') !== 'false',
         controlEnabled: localStorage.getItem('whispr_control_enabled') !== 'false',
-        allowedMonitors: localStorage.getItem('whispr_allowed_monitors') || '[]'
+        allowedMonitors: localStorage.getItem('whispr_allowed_monitors') || 'null',
+        security: getSecurityPrefs()
       }
     });
   };

@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Send, LayoutGrid, ImagePlus } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useIslandState } from '../../context/IslandContext';
+import { getSecurityPrefs } from '../../lib/securityPrefs';
 import type { ChatMessage } from '../../lib/types';
 
 export function IslandInput() {
@@ -75,7 +76,8 @@ export function IslandInput() {
         musicPlatform: localStorage.getItem('whispr_music_platform') || 'spotify',
         visionEnabled: localStorage.getItem('whispr_vision_enabled') !== 'false',
         controlEnabled: localStorage.getItem('whispr_control_enabled') !== 'false',
-        allowedMonitors: localStorage.getItem('whispr_allowed_monitors') || '[]'
+        allowedMonitors: localStorage.getItem('whispr_allowed_monitors') || 'null',
+        security: getSecurityPrefs()
       }
     });
   };

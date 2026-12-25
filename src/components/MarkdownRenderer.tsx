@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Copy, Check } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkMath from 'remark-math';
 import remarkGfm from 'remark-gfm';
 import rehypeKatex from 'rehype-katex';
@@ -98,7 +98,13 @@ export default function MarkdownRenderer({ content }: MarkdownProps) {
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[[rehypeKatex, { throwOnError: false, errorColor: '#FF8C00', strict: false }]]}
+        // Keep Whispr's own "download model" links, which the default filter would remove
+        urlTransform={url => url.startsWith('action:pullModel:') ? url : defaultUrlTransform(url)}
         components={{
+          // Never load remote images: a reply could use the address to leak chat text
+          img({ src, alt }: any) {
+            return typeof src === 'string' && src ? <a href={src}>{alt || 'Image link'}</a> : null;
+          },
           a({ href, children, ...props }: any) {
             if (href?.startsWith('action:pullModel:')) {
               return (

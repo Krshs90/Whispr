@@ -6,7 +6,7 @@
 version: 2
 updates:
   - package-ecosystem: "npm"
-    directory: "/whisper-app" # Location of package.json
+    directory: "/" # Location of package.json
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10

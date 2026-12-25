@@ -25,7 +25,7 @@ about: Checklist for submitting a pull request
 
 ## Checklist
 
-- [ ] `npx tsc --noEmit` passes (no type errors)
+- [ ] `npx tsc -b` passes (no type errors)
 - [ ] `npm run lint` passes (no lint errors)  
 - [ ] `npm run electron:dev` starts without errors
 - [ ] Change tested end-to-end in the running app

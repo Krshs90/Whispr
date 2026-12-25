@@ -5,7 +5,28 @@
 
 import { exec } from 'child_process';
 import util from 'util';
+import { APP_MAP, normalizeControlAction, parseWebUrl } from './controlGuard.js';
 const execPromise = util.promisify(exec);
+
+/**
+ * Optional Finnhub quote, used only when the user has saved a key.
+ * Returns null on any problem so the caller keeps the Yahoo Finance quote.
+ */
+async function fetchFinnhubQuote(symbol, apiKey) {
+  try {
+    const res = await fetch(`https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(symbol)}`, {
+      headers: { 'X-Finnhub-Token': apiKey },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!res.ok) throw new Error(`Finnhub returned ${res.status}`);
+    const q = await res.json();
+    // Finnhub answers unknown symbols with a price of 0
+    return q?.c > 0 ? q : null;
+  } catch (e) {
+    console.warn('[Stocks] Finnhub unavailable, using Yahoo Finance:', e.message);
+    return null;
+  }
+}
 
 export let availableTools = [
   {
@@ -401,7 +422,15 @@ export async function executeTool(name, rawArgs, apiKeys = {}) {
   
   if (name === 'get_weather') {
     try {
-      const location = (args.location || '').trim();
+      let location = (args.location || '').trim();
+      // "What's the weather?" has no city, so look up the approximate one
+      if (location === 'Current Location') {
+        const here = JSON.parse(await executeTool('get_location', {}));
+        if (!here.city) {
+          return JSON.stringify({ error: "I couldn't work out where you are. Try asking for a city, like \"weather in Chicago\"." });
+        }
+        location = here.region ? `${here.city}, ${here.region}` : here.city;
+      }
       if (!location) {
         return JSON.stringify({ 
           error: 'No location was provided. Extract the city name from the user message and call get_weather again.',
@@ -519,7 +548,7 @@ export async function executeTool(name, rawArgs, apiKeys = {}) {
     try {
       const { searchWeb } = await import('./webScraper.js');
       const data = await Promise.race([
-        searchWeb(args.query),
+        searchWeb(args.query, apiKeys.serper),
         new Promise((_, reject) => setTimeout(() => reject(new Error('Web search timed out after 15 seconds')), 15000))
       ]);
       return JSON.stringify({
@@ -982,13 +1011,19 @@ export async function executeTool(name, rawArgs, apiKeys = {}) {
         return JSON.stringify({ error: `Could not find stock/crypto data for ${symbol}.` });
       }
 
-      const price = meta.regularMarketPrice;
-      const prevClose = meta.chartPreviousClose || meta.previousClose;
+      const isCrypto = symbol.endsWith('-USD') || meta.instrumentType === 'CRYPTOCURRENCY';
+      const finnhubKey = (apiKeys.stocks || '').trim();
+      const finnhub = finnhubKey && !isCrypto ? await fetchFinnhubQuote(symbol, finnhubKey) : null;
+
+      // chartPreviousClose is the close before the whole 1-month range, so it can't be used
+      // for the daily change. The last daily candle is today's, so use the one before it.
+      const dailyCloses = (chartData.chart?.result?.[0]?.indicators?.quote?.[0]?.close || []).filter(v => v !== null && v !== undefined);
+      const price = finnhub?.c ?? meta.regularMarketPrice;
+      const prevClose = finnhub?.pc || meta.previousClose || dailyCloses.at(-2) || meta.chartPreviousClose;
       const change = prevClose ? ((price - prevClose) / prevClose * 100).toFixed(2) : '0.00';
       const changeAbs = prevClose ? (price - prevClose).toFixed(2) : '0.00';
       
-      const closes = chartData.chart?.result?.[0]?.indicators?.quote?.[0]?.close || [];
-      const sparkline = closes.filter(v => v !== null && v !== undefined).map(v => parseFloat(v.toFixed(2)));
+      const sparkline = dailyCloses.map(v => parseFloat(v.toFixed(2)));
 
       const companyName = meta.longName || meta.shortName || symbol;
       const currency = meta.currency || 'USD';
@@ -996,7 +1031,6 @@ export async function executeTool(name, rawArgs, apiKeys = {}) {
       const marketState = meta.marketState || (symbol.endsWith('-USD') ? 'REGULAR' : 'CLOSED');
 
       // High-reliability logo URL resolution (works for both Stocks & Crypto without API keys!)
-      const isCrypto = symbol.endsWith('-USD') || meta.instrumentType === 'CRYPTOCURRENCY';
       const baseTicker = symbol.replace('-USD', '');
       const logoUrl = isCrypto
         ? `https://assets.coincap.io/assets/icons/${baseTicker.toLowerCase()}@2x.png`
@@ -1016,8 +1050,8 @@ export async function executeTool(name, rawArgs, apiKeys = {}) {
           exchange,
           marketState,
           sparkline,
-          high: meta.regularMarketDayHigh || (sparkline.length ? Math.max(...sparkline.slice(-2)) : null),
-          low: meta.regularMarketDayLow || (sparkline.length ? Math.min(...sparkline.slice(-2)) : null),
+          high: finnhub?.h || meta.regularMarketDayHigh || (sparkline.length ? Math.max(...sparkline.slice(-2)) : null),
+          low: finnhub?.l || meta.regularMarketDayLow || (sparkline.length ? Math.min(...sparkline.slice(-2)) : null),
           volume: meta.regularMarketVolume || null,
           fiftyTwoWeekHigh: meta.fiftyTwoWeekHigh || null,
           fiftyTwoWeekLow: meta.fiftyTwoWeekLow || null,
@@ -1152,6 +1186,7 @@ export async function executeTool(name, rawArgs, apiKeys = {}) {
       status: 'success',
       action: `Started a countdown timer for ${label}.`,
       seconds,
+      formatted: [mins > 0 ? `${mins}m` : '', secs > 0 ? `${secs}s` : ''].filter(Boolean).join(' '),
       label,
       autoStart: true,
       startedAt: Date.now()
@@ -1324,45 +1359,26 @@ export async function executeTool(name, rawArgs, apiKeys = {}) {
 
   if (name === 'whispr_control') {
     try {
-      const rawAction = (args.action || args.command || '').toLowerCase();
-      const target = (args.target || '').trim();
-
-      let action = rawAction;
-      if (action === 'mute' || action === 'toggle_mute' || action === 'unmute') {
-        action = 'volume_mute';
-      }
+      const action = normalizeControlAction(args);
+      const target = String(args.target || '').trim();
 
       if (action === 'open_app') {
-        const APP_MAP = {
-          'notepad': 'notepad.exe',
-          'calculator': 'calc.exe',
-          'calc': 'calc.exe',
-          'paint': 'mspaint.exe',
-          'explorer': 'explorer.exe',
-          'file explorer': 'explorer.exe',
-          'files': 'explorer.exe',
-          'task manager': 'taskmgr.exe',
-          'settings': 'ms-settings:',
-          'cmd': 'cmd.exe',
-          'terminal': 'wt.exe',
-          'powershell': 'powershell.exe',
-          'chrome': 'chrome',
-          'edge': 'msedge',
-          'spotify': 'spotify:',
-          'vscode': 'code',
-          'vs code': 'code',
-          'discord': 'discord:',
-        };
-        const cmd = APP_MAP[target.toLowerCase()] || target;
+        // Security: `target` can come from the model, so never let shell syntax or custom protocols through
+        if (!/^[\w .+-]+$/.test(target)) {
+          return JSON.stringify({ error: "That isn't a valid app name." });
+        }
+        const key = target.toLowerCase();
+        const cmd = Object.hasOwn(APP_MAP, key) ? APP_MAP[key] : target;
         await execPromise(`start "" "${cmd}"`);
         return JSON.stringify({ status: 'success', action: `Launched application: ${target}` });
       }
 
       if (action === 'open_url') {
+        const url = parseWebUrl(target);
+        if (!url) return JSON.stringify({ error: "That isn't a valid web address." });
         const { shell } = await import('electron');
-        const url = target.startsWith('http') ? target : `https://${target}`;
-        await shell.openExternal(url);
-        return JSON.stringify({ status: 'success', action: `Opened URL: ${url}` });
+        await shell.openExternal(url.href);
+        return JSON.stringify({ status: 'success', action: `Opened ${url.hostname}` });
       }
 
       if (action === 'volume_up' || action === 'volume_down' || action === 'volume_mute') {
@@ -1373,14 +1389,24 @@ export async function executeTool(name, rawArgs, apiKeys = {}) {
         return JSON.stringify({ status: 'success', action: label });
       }
 
+      if (action === 'set_volume') {
+        const level = Math.min(100, Math.max(0, Math.round(Number(args.value))));
+        if (!Number.isFinite(level)) {
+          return JSON.stringify({ error: 'Please give a volume between 0 and 100.' });
+        }
+        // Each media key press moves the volume by 2%: go down to 0, then up to the target
+        await execPromise(`powershell -NoProfile -NonInteractive -Command "$w = New-Object -ComObject WScript.Shell; for ($i = 0; $i -lt 50; $i++) { $w.SendKeys([char]174) }; for ($i = 0; $i -lt ${Math.round(level / 2)}; $i++) { $w.SendKeys([char]175) }"`);
+        return JSON.stringify({ status: 'success', action: `Set system volume to about ${level}%` });
+      }
+
       if (action === 'minimize_all') {
         await execPromise(`powershell -NoProfile -NonInteractive -Command "(New-Object -ComObject Shell.Application).ToggleDesktop()"`);
         return JSON.stringify({ status: 'success', action: 'Toggled desktop / minimized windows.' });
       }
 
       if (action === 'copy_clipboard') {
-        const safeText = target.replace(/'/g, "''");
-        await execPromise(`powershell -NoProfile -NonInteractive -Command "Set-Clipboard -Value '${safeText}'"`);
+        const { clipboard } = await import('electron');
+        clipboard.writeText(target);
         return JSON.stringify({ status: 'success', action: 'Copied text to Windows clipboard.' });
       }
 
