@@ -35,7 +35,7 @@
     "eslint-plugin-react-refresh": "^0.5.2",
     "framer-motion": "^12.38.0",
     "function-plot": "^1.25.3",
-    "globals": "^17.4.0",
+    "globals": "^17.15.1",
     "katex": "^0.16.45",
     "lucide-react": "^1.8.0",
     "mathjs": "^15.2.0",
